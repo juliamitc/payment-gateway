@@ -51,3 +51,5 @@ docker compose down
 - I've assumed that payment amounts must be greater than zero.
 - I'm using strings for card numbers and CVVs to avoid losing leading zeros.
 - I've kept the validation simple by using a custom validator, as I didn't think an external library was necessary for the current requirements.
+- I've kept the bank request and response models separate from our API models, so changes on the bank's side won't directly affect our API.
+- I've set a five-second timeout for bank requests and avoided automatic retries, as we could end up charging a customer twice if the original payment went through but we didn't receive the response.

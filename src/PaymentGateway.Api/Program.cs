@@ -11,6 +11,16 @@ builder.Services.AddSwaggerGen();
 
 builder.Services.AddSingleton<PaymentsRepository>();
 
+builder.Services.AddHttpClient<AcquiringBankClient>(client =>
+{
+    var baseUrl = builder.Configuration["AcquiringBank:BaseUrl"]
+        ?? throw new InvalidOperationException(
+            "Acquiring bank URL is not configured.");
+
+    client.BaseAddress = new Uri(baseUrl);
+    client.Timeout = TimeSpan.FromSeconds(5);
+});
+
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
