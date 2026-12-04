@@ -1,18 +1,45 @@
-# Instructions for candidates
+## Local development
 
-This is the .NET version of the Payment Gateway challenge. If you haven't already read this [README.md](https://github.com/cko-recruitment/) on the details of this exercise, please do so now. 
+### Prerequisites
 
-## Template structure
-```
-src/
-    PaymentGateway.Api - a skeleton ASP.NET Core Web API
-test/
-    PaymentGateway.Api.Tests - an empty xUnit test project
-imposters/ - contains the bank simulator configuration. Don't change this
+- .NET 8 SDK
+- Docker with Docker Compose
 
-.editorconfig - don't change this. It ensures a consistent set of rules for submissions when reformatting code
-docker-compose.yml - configures the bank simulator
-PaymentGateway.sln
+### Getting started
+
+Restore the project dependencies:
+
+```bash
+dotnet restore
 ```
 
-Feel free to change the structure of the solution, use a different test library etc.
+Start the bank simulator:
+
+```bash
+docker compose up -d
+```
+
+Build and run the API:
+
+```bash
+dotnet build
+dotnet run --project src/PaymentGateway.Api
+```
+
+The Swagger UI is available at:
+
+http://localhost:5067/swagger/index.html
+
+### Running tests
+
+```bash
+dotnet test
+```
+
+### Stopping the application
+
+Stop the API using `Ctrl+C` and shut down the bank simulator:
+
+```bash
+docker compose down
+```
