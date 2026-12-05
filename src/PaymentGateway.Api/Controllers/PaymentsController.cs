@@ -1,4 +1,5 @@
-﻿using System.Net;
+﻿using System.Diagnostics;
+using System.Net;
 using System.Text.Json;
 
 using Microsoft.AspNetCore.Mvc;
@@ -16,13 +17,16 @@ public class PaymentsController : Controller
 {
     private readonly PaymentsRepository _paymentsRepository;
     private readonly PaymentService _paymentService;
+    private readonly ILogger<PaymentsController> _logger;
 
     public PaymentsController(
         PaymentsRepository paymentsRepository,
-        PaymentService paymentService)
+        PaymentService paymentService,
+        ILogger<PaymentsController> logger)
     {
         _paymentsRepository = paymentsRepository;
         _paymentService = paymentService;
+        _logger = logger;
     }
 
     [HttpGet("{id:guid}")]
@@ -61,18 +65,27 @@ public class PaymentsController : Controller
         PostPaymentRequest request,
         CancellationToken cancellationToken)
     {
+        var stopwatch = Stopwatch.StartNew();
+        var traceId = Activity.Current?.Id ?? HttpContext.TraceIdentifier;
+
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var errors = PaymentRequestValidator.Validate(request, today);
 
         if (errors.Count > 0)
         {
+            _logger.LogInformation(
+                "Payment rejected with {ErrorCount} invalid fields. TraceId: {TraceId}",
+                errors.Count,
+                traceId);
+
             return BadRequest(new ValidationProblemDetails(errors)
             {
                 Title = "Payment rejected",
                 Status = StatusCodes.Status400BadRequest,
                 Extensions =
                 {
-                    ["paymentStatus"] = "Rejected"
+                    ["paymentStatus"] = "Rejected",
+                    ["traceId"] = traceId
                 }
             });
         }
@@ -93,6 +106,13 @@ public class PaymentsController : Controller
                 Amount = payment.Amount
             };
 
+            _logger.LogInformation(
+                "Payment {PaymentId} processed with status {PaymentStatus} in {ElapsedMs} ms. TraceId: {TraceId}",
+                payment.Id,
+                payment.Status,
+                stopwatch.ElapsedMilliseconds,
+                traceId);
+
             return CreatedAtAction(
                 nameof(GetPayment),
                 new { id = payment.Id },
@@ -101,12 +121,24 @@ public class PaymentsController : Controller
         catch (HttpRequestException exception)
             when (exception.StatusCode == HttpStatusCode.ServiceUnavailable)
         {
+            _logger.LogWarning(
+                "Acquiring bank unavailable after {ElapsedMs} ms. BankStatusCode: {BankStatusCode}. TraceId: {TraceId}",
+                stopwatch.ElapsedMilliseconds,
+                (int)HttpStatusCode.ServiceUnavailable,
+                traceId);
+
             return Problem(
                 statusCode: StatusCodes.Status503ServiceUnavailable,
                 title: "The acquiring bank is unavailable.");
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException exception)
         {
+            _logger.LogError(
+                "Acquiring bank communication failed after {ElapsedMs} ms. BankStatusCode: {BankStatusCode}. TraceId: {TraceId}",
+                stopwatch.ElapsedMilliseconds,
+                (int?)exception.StatusCode,
+                traceId);
+
             return Problem(
                 statusCode: StatusCodes.Status502BadGateway,
                 title: "Communication with the acquiring bank failed.");
@@ -114,12 +146,32 @@ public class PaymentsController : Controller
         catch (OperationCanceledException)
             when (!cancellationToken.IsCancellationRequested)
         {
+            _logger.LogWarning(
+                "Acquiring bank request timed out after {ElapsedMs} ms. TraceId: {TraceId}",
+                stopwatch.ElapsedMilliseconds,
+                traceId);
+
             return Problem(
                 statusCode: StatusCodes.Status504GatewayTimeout,
                 title: "The acquiring bank did not respond in time.");
         }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogInformation(
+                "Payment request cancelled by the client after {ElapsedMs} ms. TraceId: {TraceId}",
+                stopwatch.ElapsedMilliseconds,
+                traceId);
+
+            throw;
+        }
         catch (JsonException)
         {
+            _logger.LogError(
+                "Acquiring bank returned an invalid response after {ElapsedMs} ms. TraceId: {TraceId}",
+                stopwatch.ElapsedMilliseconds,
+                traceId);
+
             return Problem(
                 statusCode: StatusCodes.Status502BadGateway,
                 title: "The acquiring bank returned an invalid response.");

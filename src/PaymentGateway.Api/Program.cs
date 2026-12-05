@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 using Microsoft.AspNetCore.Mvc;
 
 using PaymentGateway.Api.Services;
@@ -26,6 +28,17 @@ builder.Services.AddControllers()
             {
                 problem.Title = "Payment rejected";
                 problem.Extensions["paymentStatus"] = "Rejected";
+
+                var logger = context.HttpContext.RequestServices
+                    .GetRequiredService<ILogger<Program>>();
+
+                var traceId = Activity.Current?.Id
+                    ?? context.HttpContext.TraceIdentifier;
+
+                logger.LogInformation(
+                    "Payment rejected due to invalid request body. ErrorCount: {ErrorCount}. TraceId: {TraceId}",
+                    context.ModelState.ErrorCount,
+                    traceId);
             }
 
             return result;
@@ -35,6 +48,8 @@ builder.Services.AddControllers()
 // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
+
+builder.Services.AddHealthChecks();
 
 builder.Services.AddSingleton<PaymentsRepository>();
 builder.Services.AddScoped<PaymentService>();
@@ -60,8 +75,29 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
+app.Use(async (context, next) =>
+{
+    var stopwatch = Stopwatch.StartNew();
+    var traceId = Activity.Current?.Id
+        ?? context.TraceIdentifier;
+
+    await next(context);
+
+    if (context.Response.StatusCode >= 400
+        && context.Response.StatusCode < 500)
+    {
+        app.Logger.LogInformation(
+            "HTTP {Method} completed with status {StatusCode} in {ElapsedMs} ms. TraceId: {TraceId}",
+            context.Request.Method,
+            context.Response.StatusCode,
+            stopwatch.ElapsedMilliseconds,
+            traceId);
+    }
+});
+
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHealthChecks("/health");
 
 app.Run();
