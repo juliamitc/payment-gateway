@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -26,13 +27,9 @@ public class PaymentProcessingTests
             HttpStatusCode.OK, authorized);
 
         using var factory = CreateFactory(bankHandler);
-        using var client = factory.CreateClient(
-    new WebApplicationFactoryClientOptions
-    {
-        BaseAddress = new Uri("https://localhost")
-    });
+        using var client = CreateClient(factory);
 
-        var response = await client.PostAsJsonAsync(
+        using var response = await client.PostAsJsonAsync(
             "/api/Payments", request);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -54,7 +51,7 @@ public class PaymentProcessingTests
 
         Assert.NotNull(response.Headers.Location);
 
-        var getResponse = await client.GetAsync(
+        using var getResponse = await client.GetAsync(
             response.Headers.Location!);
 
         Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
@@ -80,13 +77,9 @@ public class PaymentProcessingTests
             HttpStatusCode.OK, true);
 
         using var factory = CreateFactory(bankHandler);
-        using var client = factory.CreateClient(
-    new WebApplicationFactoryClientOptions
-    {
-        BaseAddress = new Uri("https://localhost")
-    });
+        using var client = CreateClient(factory);
 
-        var response = await client.PostAsJsonAsync(
+        using var response = await client.PostAsJsonAsync(
             "/api/Payments", request);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
@@ -106,13 +99,9 @@ public class PaymentProcessingTests
             HttpStatusCode.ServiceUnavailable, false);
 
         using var factory = CreateFactory(bankHandler);
-        using var client = factory.CreateClient(
-            new WebApplicationFactoryClientOptions
-            {
-                BaseAddress = new Uri("https://localhost")
-            });
+        using var client = CreateClient(factory);
 
-        var response = await client.PostAsJsonAsync(
+        using var response = await client.PostAsJsonAsync(
             "/api/Payments", CreateRequest());
 
         Assert.Equal(
@@ -122,18 +111,122 @@ public class PaymentProcessingTests
         Assert.Null(response.Headers.Location);
     }
 
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{\"amount\": {}}")]
+    public async Task RejectsInvalidRequestBodyWithoutCallingBank(
+        string body)
+    {
+        var bankHandler = new StubBankHandler(
+            HttpStatusCode.OK, true);
+
+        using var factory = CreateFactory(bankHandler);
+        using var client = CreateClient(factory);
+
+        using var content = new StringContent(
+            body, Encoding.UTF8, "application/json");
+
+        using var response = await client.PostAsync(
+            "/api/Payments", content);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(0, bankHandler.RequestCount);
+
+        using var json = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync());
+
+        Assert.Equal("Rejected",
+            json.RootElement.GetProperty("paymentStatus").GetString());
+
+        Assert.True(json.RootElement.TryGetProperty("errors", out _));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, "{}")]
+    [InlineData(HttpStatusCode.OK, "{}")]
+    public async Task Returns502WhenBankResponseIsInvalid(
+        HttpStatusCode statusCode, string body)
+    {
+        var bankHandler = new StubBankHandler(_ =>
+            Task.FromResult(new HttpResponseMessage(statusCode)
+            {
+                Content = new StringContent(
+                    body, Encoding.UTF8, "application/json")
+            }));
+
+        using var factory = CreateFactory(bankHandler);
+        using var client = CreateClient(factory);
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/Payments", CreateRequest());
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.Equal(1, bankHandler.RequestCount);
+        Assert.Null(response.Headers.Location);
+
+        using var json = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync());
+
+        Assert.False(json.RootElement.TryGetProperty("status", out var status)
+            && status.ValueKind == JsonValueKind.String);
+    }
+
+    [Fact]
+    public async Task Returns504WhenBankTimesOutWithoutRetrying()
+    {
+        var bankHandler = new StubBankHandler(
+            async cancellationToken =>
+            {
+                await Task.Delay(
+                    Timeout.InfiniteTimeSpan, cancellationToken);
+
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            });
+
+        using var factory = CreateFactory(
+            bankHandler, TimeSpan.FromMilliseconds(250));
+
+        using var client = CreateClient(factory);
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/Payments", CreateRequest());
+
+        Assert.Equal(
+            HttpStatusCode.GatewayTimeout, response.StatusCode);
+
+        Assert.Equal(1, bankHandler.RequestCount);
+        Assert.Null(response.Headers.Location);
+    }
+
     private static WebApplicationFactory<PaymentsController> CreateFactory(
-        StubBankHandler bankHandler)
+        StubBankHandler bankHandler,
+        TimeSpan? timeout = null)
     {
         return new WebApplicationFactory<PaymentsController>()
             .WithWebHostBuilder(builder =>
             {
                 builder.ConfigureServices(services =>
                 {
-                    services.AddHttpClient<AcquiringBankClient>()
-                        .ConfigurePrimaryHttpMessageHandler(
-                            () => bankHandler);
+                    services.AddHttpClient<AcquiringBankClient>(client =>
+                    {
+                        if (timeout.HasValue)
+                        {
+                            client.Timeout = timeout.Value;
+                        }
+                    })
+                    .ConfigurePrimaryHttpMessageHandler(
+                        () => bankHandler);
                 });
+            });
+    }
+
+    private static HttpClient CreateClient(
+        WebApplicationFactory<PaymentsController> factory)
+    {
+        return factory.CreateClient(
+            new WebApplicationFactoryClientOptions
+            {
+                BaseAddress = new Uri("https://localhost")
             });
     }
 
@@ -158,16 +251,29 @@ public class PaymentProcessingTests
 
     private sealed class StubBankHandler : HttpMessageHandler
     {
-        private readonly HttpStatusCode _statusCode;
-        private readonly bool _authorized;
+        private readonly Func<CancellationToken,
+            Task<HttpResponseMessage>> _handler;
 
         public int RequestCount { get; private set; }
 
         public StubBankHandler(
             HttpStatusCode statusCode, bool authorized)
+            : this(_ => Task.FromResult(
+                new HttpResponseMessage(statusCode)
+                {
+                    Content = JsonContent.Create(new
+                    {
+                        authorized
+                    })
+                }))
         {
-            _statusCode = statusCode;
-            _authorized = authorized;
+        }
+
+        public StubBankHandler(
+            Func<CancellationToken,
+                Task<HttpResponseMessage>> handler)
+        {
+            _handler = handler;
         }
 
         protected override Task<HttpResponseMessage> SendAsync(
@@ -176,13 +282,7 @@ public class PaymentProcessingTests
         {
             RequestCount++;
 
-            return Task.FromResult(new HttpResponseMessage(_statusCode)
-            {
-                Content = JsonContent.Create(new
-                {
-                    authorized = _authorized
-                })
-            });
+            return _handler(cancellationToken);
         }
     }
 }
