@@ -26,9 +26,9 @@ public class PaymentsController : Controller
     }
 
     [HttpGet("{id:guid}")]
-    [ProducesResponseType(typeof(PostPaymentResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(GetPaymentResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound, "application/problem+json")]
-    public ActionResult<PostPaymentResponse> GetPayment(Guid id)
+    public ActionResult<GetPaymentResponse> GetPayment(Guid id)
     {
         var payment = _paymentsRepository.Get(id);
 
@@ -37,7 +37,18 @@ public class PaymentsController : Controller
             return NotFound();
         }
 
-        return Ok(payment);
+        var response = new GetPaymentResponse
+        {
+            Id = payment.Id,
+            Status = payment.Status,
+            CardNumberLastFour = payment.CardNumberLastFour,
+            ExpiryMonth = payment.ExpiryMonth,
+            ExpiryYear = payment.ExpiryYear,
+            Currency = payment.Currency,
+            Amount = payment.Amount
+        };
+
+        return Ok(response);
     }
 
     [HttpPost]
@@ -71,10 +82,21 @@ public class PaymentsController : Controller
             var payment = await _paymentService.ProcessPaymentAsync(
                 request, cancellationToken);
 
+            var response = new PostPaymentResponse
+            {
+                Id = payment.Id,
+                Status = payment.Status,
+                CardNumberLastFour = payment.CardNumberLastFour,
+                ExpiryMonth = payment.ExpiryMonth,
+                ExpiryYear = payment.ExpiryYear,
+                Currency = payment.Currency,
+                Amount = payment.Amount
+            };
+
             return CreatedAtAction(
                 nameof(GetPayment),
                 new { id = payment.Id },
-                payment);
+                response);
         }
         catch (HttpRequestException exception)
             when (exception.StatusCode == HttpStatusCode.ServiceUnavailable)

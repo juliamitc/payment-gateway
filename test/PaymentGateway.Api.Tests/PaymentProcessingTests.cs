@@ -60,7 +60,7 @@ public class PaymentProcessingTests
         Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
 
         var storedPayment = await getResponse.Content
-            .ReadFromJsonAsync<PostPaymentResponse>();
+            .ReadFromJsonAsync<GetPaymentResponse>();
 
         Assert.NotNull(storedPayment);
         Assert.Equal(payment.GetProperty("id").GetGuid(),

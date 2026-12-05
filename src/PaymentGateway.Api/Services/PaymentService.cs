@@ -2,7 +2,6 @@ using System.Globalization;
 
 using PaymentGateway.Api.Models;
 using PaymentGateway.Api.Models.Requests;
-using PaymentGateway.Api.Models.Responses;
 
 namespace PaymentGateway.Api.Services;
 
@@ -19,7 +18,7 @@ public class PaymentService
         _paymentsRepository = paymentsRepository;
     }
 
-    public async Task<PostPaymentResponse> ProcessPaymentAsync(
+    public async Task<Payment> ProcessPaymentAsync(
         PostPaymentRequest request,
         CancellationToken cancellationToken)
     {
@@ -39,7 +38,7 @@ public class PaymentService
         var authorized = await _bankClient.AuthorizeAsync(
             bankRequest, cancellationToken);
 
-        var payment = new PostPaymentResponse
+        var payment = new Payment
         {
             Id = Guid.NewGuid(),
             Status = authorized
