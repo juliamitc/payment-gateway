@@ -10,6 +10,7 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
 builder.Services.AddSingleton<PaymentsRepository>();
+builder.Services.AddScoped<PaymentService>();
 
 builder.Services.AddHttpClient<AcquiringBankClient>(client =>
 {
