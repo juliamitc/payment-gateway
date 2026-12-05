@@ -1,3 +1,7 @@
+# Payment Gateway
+
+A .NET 8 payment gateway built for the Checkout.com engineering assessment.
+
 ## Local development
 
 ### Prerequisites
@@ -7,49 +11,69 @@
 
 ### Getting started
 
-Restore the project dependencies:
-
 ```bash
-dotnet restore
-```
-
-Start the bank simulator:
-
-```bash
+dotnet dev-certs https --trust
 docker compose up -d
-```
-
-Build and run the API:
-
-```bash
-dotnet build
 dotnet run --project src/PaymentGateway.Api
 ```
 
-The Swagger UI is available at:
+On Linux, the HTTPS development certificate may need to be trusted manually.
 
-http://localhost:5067/swagger/index.html
+Swagger: https://localhost:7092/swagger/index.html
 
-### Running tests
+## API
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/payments` | Process a payment |
+| GET | `/api/payments/{id}` | Retrieve a payment |
+| GET | `/health` | Gateway liveness check |
+
+### Example request
+
+```json
+{
+    "cardNumber": "2222405343248877",
+    "expiryMonth": 12,
+    "expiryYear": 2030,
+    "currency": "GBP",
+    "amount": 1050,
+    "cvv": "007"
+}
+```
+
+The bank simulator determines the outcome based on the last digit of the card number:
+
+- Odd: authorized.
+- Even (excluding zero): declined.
+- Zero: bank unavailable.
+
+Both authorized and declined payments return HTTP 201 and can be retrieved using the URL in the `Location` header.
+
+Invalid payment requests return HTTP 400 with a `Rejected` status and are not forwarded to the bank.
+
+## Tests
 
 ```bash
 dotnet test
 ```
 
-### Stopping the application
-
-Stop the API using `Ctrl+C` and shut down the bank simulator:
-
-```bash
-docker compose down
-```
+The automated tests use simulated bank responses and do not require Docker.
 
 ## Assumptions and design decisions
 
-- I've assumed that a card is still valid during its expiry month, so it will only be considered expired once that month has passed.
-- I've chosen GBP, USD and EUR as the three supported currencies, and expect currency codes to be uppercase.
-- I've assumed that payment amounts must be greater than zero.
-- I'm using strings for card numbers and CVVs to avoid losing leading zeros.
-- I've kept the validation simple by using a custom validator, as I didn't think an external library was necessary for the current requirements.
-- I've kept the bank request and response models separate from our API models, so changes on the bank's side won't directly affect our API.
-- I've set a five-second timeout for bank requests and avoided automatic retries, as we could end up charging a customer twice if the original payment went through but we didn't receive the response.
+- Cards remain valid until the end of their expiry month.
+- Supported currencies are GBP, USD and EUR, using uppercase codes.
+- Amounts must be positive integers in minor currency units.
+- Numeric fields must be JSON integers. Card numbers and CVVs are strings to preserve leading zeros.
+- Only the last four digits of the card number are stored. Sensitive card details are not included in application logs.
+- I've used a `ConcurrentDictionary` for thread-safe, in-memory payment storage and efficient lookups by ID.
+- Bank requests have a five-second timeout. I've avoided automatic retries because the original payment may have been processed even if no response was received.
+- Bank communication failures are treated separately from payment declines, as the actual payment outcome may be unknown.
+- The health endpoint checks the gateway itself, not the acquiring bank.
+
+## Limitations
+
+Payment records are lost on restart and are not shared across application instances.
+
+Idempotency and payment reconciliation are outside the current implementation but would be essential for production use.
