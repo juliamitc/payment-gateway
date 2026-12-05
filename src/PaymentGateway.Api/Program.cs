@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using System.Text.Json.Serialization;
 
 using Microsoft.AspNetCore.Mvc;
 
 using PaymentGateway.Api.Services;
+using PaymentGateway.Api.Swagger;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -12,6 +14,8 @@ builder.Services.AddControllers()
     .AddJsonOptions(options =>
     {
         options.AllowInputFormatterExceptionMessages = false;
+        options.JsonSerializerOptions.NumberHandling =
+            JsonNumberHandling.Strict;
     })
     .ConfigureApiBehaviorOptions(options =>
     {
@@ -47,7 +51,11 @@ builder.Services.AddControllers()
 
 // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+
+builder.Services.AddSwaggerGen(options =>
+{
+    options.OperationFilter<PaymentResponsesOperationFilter>();
+});
 
 builder.Services.AddHealthChecks();
 
